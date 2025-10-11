@@ -72,7 +72,7 @@
           <div class="profilesTop">
             <input v-model.trim="profilesSearch" class="search profilesSearch" placeholder="Search profiles">
             <span class="verticalDivider"></span>
-            <span class="addProfile button" @click="toggleTab('addProfile')">Add Profile</span>
+            <span class="addProfile button remoteDisabled">Server managed</span>
           </div>
           <div class="horizontalDivider"></div>
           <transition-group name="list" class="profileList" tag="div">
@@ -81,46 +81,8 @@
                 <span class="profileName">{{ profile.appearance?.name || "Unnamed Profile" }}</span>
                 <span class="profileVersion">{{ profile.version }}</span>
               </div>
-              <div class="profileActions" :class="{ disabledActions: profile.appearance?.name == 'Latest Release' }">
-                <span class="profileAction" @click="deleteProfile(profile.appearance.name)">
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="profileActionIcon">
-                    <path fill-rule="evenodd" d="M16.5 4.478v.227a48.816 48.816 0 013.878.512.75.75 0 11-.256 1.478l-.209-.035-1.005 13.07a3 3 0 01-2.991 2.77H8.084a3 3 0 01-2.991-2.77L4.087 6.66l-.209.035a.75.75 0 01-.256-1.478A48.567 48.567 0 017.5 4.705v-.227c0-1.564 1.213-2.9 2.816-2.951a52.662 52.662 0 013.369 0c1.603.051 2.815 1.387 2.815 2.951zm-6.136-1.452a51.196 51.196 0 013.273 0C14.39 3.05 15 3.684 15 4.478v.113a49.488 49.488 0 00-6 0v-.113c0-.794.609-1.428 1.364-1.452zm-.355 5.945a.75.75 0 10-1.5.058l.347 9a.75.75 0 101.499-.058l-.346-9zm5.48.058a.75.75 0 10-1.498-.058l-.347 9a.75.75 0 001.5.058l.345-9z" clip-rule="evenodd" />
-                  </svg>
-                </span>
-                <span class="profileAction" @click="showTooltip($event, [{ action: () => { deleteProfile(profile.appearance.name) }, text: 'Delete Profile' }, { action: () => { openEditProfile(profile) }, text: 'Edit Profile' }])">
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="profileActionIcon">
-                    <path fill-rule="evenodd" d="M4.5 12a1.5 1.5 0 113 0 1.5 1.5 0 01-3 0zm6 0a1.5 1.5 0 113 0 1.5 1.5 0 01-3 0zm6 0a1.5 1.5 0 113 0 1.5 1.5 0 01-3 0z" clip-rule="evenodd" />
-                  </svg>
-                </span>
-              </div>
             </div>
           </transition-group>
-        </div>
-        <div class="tab addProfileTab" :class="{ activeTab: activeTab == 'addProfile' }" ref="wizard">
-          <span class="addProfileTabTitle">{{ wizard.mode == "edit" ? `Editing ${wizard.staticName}` : "Adding new profile" }}</span>
-          <div class="addProfileInput">
-            <label for="profileName">Profile Name</label>
-            <input id="profileName" v-model.trim="wizard[wizard.mode].appearance.name" placeholder="Survival with bois" maxlength="20">
-          </div>
-          <div class="addProfileInput">
-            <label for="ramAmount">RAM ({{ wizard[wizard.mode].memory }}MB)</label>
-            <input type="range" id="ramAmount" step="128" :min="Math.min(512, this.meta.system.memory / 1024 / 1024)" :max="Math.floor(this.meta.system.memory / 1024 / 1024)" v-model="wizard[wizard.mode].memory">
-          </div>
-          <div class="addProfileInput">
-            <label for="minecraftVersion">Minecraft Version</label>
-            <select id="minecraftVersion" class="input" v-model="wizard[wizard.mode].version">
-              <option value="" disabled>Select a version</option>
-              <option v-for="version in this.versions" :value="version.id">{{ version.id }}</option>
-            </select>
-          </div>
-          <div class="addProfileInput">
-            <label for="gameDirectory">Game Directory</label>
-            <input id="gameDirectory" @click="openDirectory()" v-model.trim="wizard[wizard.mode].directory" placeholder="Click to select (Optional)">
-          </div>
-          <div class="addProfileActions">
-            <span class="button" @click="toggleTab('profiles')">Cancel</span>
-            <span class="button" @click="createProfile()">{{ wizard.mode == "edit" ? "Edit" : "Add" }} Profile</span>
-          </div>
         </div>
         <div class="tab" :class="{ activeTab: activeTab == 'extensionMarket' }">
           <h3>Under Construction</h3>
@@ -136,9 +98,6 @@
       </div>
     </div>
     <span class="progressText">{{ progress.state }}</span>
-    <div class="tooltip" ref="tooltip" :class="{ visibleTooltip: tooltip.visible }">
-      <span class="tooltipOption" v-for="(option, i) in tooltip.actions" :key="option.text + i" @click="option.action">{{ option.text }}</span>
-    </div>
   </div>
 </body>
 </html>

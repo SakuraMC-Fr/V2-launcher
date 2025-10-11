@@ -1,0 +1,7 @@
+{
+  "name": "All The Mods 10",
+  "type": "release",
+  "javaComponent": "jre-17",
+  "minecraftVersion": "1.20.1",
+  "latest": true
+}

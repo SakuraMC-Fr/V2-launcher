@@ -1,0 +1,52 @@
+{
+  "id": "neoforge-21.1.209",
+  "time": "2025-09-15T11:22:30.534405084",
+  "releaseTime": "2025-09-15T11:22:30.534405084",
+  "type": "release",
+  "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+  "inheritsFrom": "1.21.1",
+  "arguments": {
+    "game": [
+      "--fml.neoForgeVersion",
+      "21.1.209",
+      "--fml.fmlVersion",
+      "4.0.41",
+      "--fml.mcVersion",
+      "1.21.1",
+      "--fml.neoFormVersion",
+      "20240808.144430",
+      "--launchTarget",
+      "forgeclient"
+    ],
+    "jvm": [
+      "-Djava.net.preferIPv6Addresses=system",
+      "-DignoreList=client-extra,${version_name}.jar",
+      "-DlibraryDirectory=${library_directory}",
+      "-p",
+      "${library_directory}/cpw/mods/bootstraplauncher/2.0.2/bootstraplauncher-2.0.2.jar${classpath_separator}${library_directory}/cpw/mods/securejarhandler/3.0.8/securejarhandler-3.0.8.jar${classpath_separator}${library_directory}/org/ow2/asm/asm-commons/9.8/asm-commons-9.8.jar${classpath_separator}${library_directory}/org/ow2/asm/asm-util/9.8/asm-util-9.8.jar${classpath_separator}${library_directory}/org/ow2/asm/asm-analysis/9.8/asm-analysis-9.8.jar${classpath_separator}${library_directory}/org/ow2/asm/asm-tree/9.8/asm-tree-9.8.jar${classpath_separator}${library_directory}/org/ow2/asm/asm/9.8/asm-9.8.jar${classpath_separator}${library_directory}/net/neoforged/JarJarFileSystems/0.4.1/JarJarFileSystems-0.4.1.jar",
+      "--add-modules",
+      "ALL-MODULE-PATH",
+      "--add-opens",
+      "java.base/java.util.jar=cpw.mods.securejarhandler",
+      "--add-opens",
+      "java.base/java.lang.invoke=cpw.mods.securejarhandler",
+      "--add-exports",
+      "java.base/sun.security.util=cpw.mods.securejarhandler",
+      "--add-exports",
+      "jdk.naming.dns/com.sun.jndi.dns=java.naming"
+    ]
+  },
+  "libraries": [
+    {
+      "name": "net.neoforged.fancymodloader:earlydisplay:4.0.41",
+      "downloads": {
+        "artifact": {
+          "sha1": "53dfbd387ed1b88c7d144bdb6551b7f57d5da6d7",
+          "size": 261715,
+          "url": "https://maven.neoforged.net/releases/net/neoforged/fancymodloader/earlydisplay/4.0.41/earlydisplay-4.0.41.jar",
+          "path": "net/neoforged/fancymodloader/earlydisplay/4.0.41/earlydisplay-4.0.41.jar"
+        }
+      }
+    }
+  ]
+}

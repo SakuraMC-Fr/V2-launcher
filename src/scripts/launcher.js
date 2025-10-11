@@ -21,33 +21,17 @@ createApp({
         system: {},
       },
       
-      tooltip: {
-        visible: false,
-        actions: [],
-      },
-
       // I don't recommend you to edit this if you have no idea about what you are doing
       eventsToInvoke: [{ data: "versions", association: "versionManager", name: "getVersions", loaded: false }, { data: "profiles", association: "versionManager", name: "getProfiles", loaded: false }, { data: "accounts", bindIntoState: true, association: "accountManager", name: "getAccounts", loaded: false }],
 
       loadingStates: {
         accounts: true,
         launcher: false,
-        addProfile: false,
       },
       progress: {
         state: undefined
       },
-      blocks: ["glass", "grass_block", "diamond_block", "bedrock", "cobblestone", "crying_obsidian", "netherrack", "oak_log", "spruce_planks", "copper_block", "redstone_ore", "andesite"],
-      wizard: {
-        alert: undefined,
-        mode: "data",
-        data: {
-          appearance: {}
-        },
-        edit: {
-          appearance: {}
-        }
-      }
+      blocks: ["glass", "grass_block", "diamond_block", "bedrock", "cobblestone", "crying_obsidian", "netherrack", "oak_log", "spruce_planks", "copper_block", "redstone_ore", "andesite"]
     }
   },
   computed: {
@@ -81,33 +65,13 @@ createApp({
       } else {
         this.activeTab = tab;
       }
-      (tab == "addProfile") && this.resetWizard();
     },
     load() {
       this.loadingStates.launcher = false;
       IPC.send("loaded");
       document.querySelector("link[href='style/loading.css']")?.remove();
     },
-    async showTooltip(event, options) {
-      this.tooltip.actions = options;
-      const tooltipRef = this.$refs.tooltip;
-      await new Promise(resolve => setTimeout(resolve, 60)); // Wait for click event to be fired
-      const tooltipBounds = tooltipRef.getBoundingClientRect();
-      const buttonBounds = event.target.getBoundingClientRect();
-      tooltipRef.style.top = buttonBounds.top - tooltipBounds.height - 10 + "px";
-      tooltipRef.style.left = buttonBounds.left + buttonBounds.width / 2 - tooltipBounds.width / 2 + "px";
-      this.tooltip.visible = true;
-    },
     // Account and version profile methods
-    deleteProfile(profile) {
-      this.profiles = this.profiles.filter(pf => pf.appearance?.name != profile);
-      IPC.send("deleteProfile", profile);
-      // If there is no selected profile, select the first one
-      if (!this.profiles.find(profile => profile.isSelected)) {
-        this.selectProfile(this.profiles[0].appearance.name);
-        this.profiles[0].isSelected = true;
-      }
-    },
     selectProfile(profile) {
       const profileToSelect = this.profiles.find(pf => pf.appearance?.name == profile);
       if (!profileToSelect)
@@ -132,50 +96,6 @@ createApp({
     logout(uuid) {
       this.loadingStates.accounts = true;
       IPC.send("deleteAccount", uuid);
-    },
-    // Wizard methods
-    openEditProfile(profile) {
-      this.toggleTab("addProfile");
-      this.wizard.edit = JSON.parse(JSON.stringify(profile));
-      this.wizard.staticName = profile?.appearance?.name;
-      this.wizard.mode = "edit";
-    },
-    resetWizard() {
-      this.wizard.data = {
-        version: "",
-        type: "",
-        directory: "",
-        appearance: {
-          icon: "glass",
-          name: ""
-        },
-        memory: Math.min(Math.floor(this.meta.system.memory / 1024 / 1024 / 2.5), 8000),
-        dimensions: {
-          width: 500,
-          height: 420
-        }
-      };
-      this.wizard.mode = "data";
-      this.wizard.alert = undefined;
-    },
-    createProfile() {
-      const profile = toRaw(this.wizard[this.wizard.mode]);
-      if (!profile.appearance.name)
-        return alert("Please enter a profile name");
-      if (!profile.version)
-        return alert("Please select a version");
-      this.loadingStates.addProfile = true;
-      if (this.wizard.mode == "edit")
-        IPC.send("editProfile", profile);
-      else
-        IPC.send("addProfile", profile);
-      this.wizard.mode = "data"
-      this.toggleTab("profiles");
-    },
-    async openDirectory() {
-      this.loadingStates.addProfile = true;
-      this.wizard[this.wizard.mode].directory = (await IPC.invoke("openDirectory")) || "";
-      this.loadingStates.addProfile = false;
     },
     // Launch methods
     launch() {
@@ -202,7 +122,6 @@ createApp({
   },
   mounted() {
     this.meta = IPC.sendSync("getMeta"); 
-    this.resetWizard();
 
     IPC.on("pong", (meta) => {
       for (const event of meta.call) {
@@ -224,7 +143,6 @@ createApp({
     });
 
     IPC.on("profiles", (profiles) => {
-      this.loadingStates.addProfile = false;
       if (!profiles || profiles.status == "error") {
         profiles?.message && alert(profiles.message);
         return console.error(profiles);
@@ -257,21 +175,30 @@ createApp({
           !progress.state && location.reload();
           return this.loadingStates.launcher = progress.state;
         }
-        this.progress.state = (progress instanceof Object)
-          ? (((progress.type == "assets") && Math.round((progress.task / progress.total) * 100) == 0)) || (progress.type == "assets-copy")
-            ? "Initializing assets"
-            : (`Downloading ${progress.type} ${Math.round((progress.task / progress.total) * 100)}%`)
-          : progress;
+        if (progress instanceof Object) {
+          if (progress.type === "remote") {
+            const percentage = progress.total ? Math.round((progress.task / progress.total) * 100) : 0;
+            const fileInfo = progress.file ? ` (${progress.file})` : "";
+            this.progress.state = `Synchronising server files ${percentage}%${fileInfo}`;
+            return;
+          }
+          if ((progress.type == "assets" && Math.round((progress.task / progress.total) * 100) == 0) || (progress.type == "assets-copy")) {
+            this.progress.state = "Initializing assets";
+            return;
+          }
+          if (progress.type === "Java") {
+            this.progress.state = `Downloading Java ${Math.round((progress.task / progress.total) * 100)}%`;
+            return;
+          }
+          if (progress.type && progress.total) {
+            this.progress.state = `Downloading ${progress.type} ${Math.round((progress.task / progress.total) * 100)}%`;
+            return;
+          }
+          this.progress.state = progress.message || progress.state || JSON.stringify(progress);
+        } else {
+          this.progress.state = progress;
+        }
       }
-    });
-
-    document.addEventListener("click", async (e) => {
-      if (e.target.classList.contains("profileAction")) {
-        this.tooltip.visible = false;
-        this.tooltip.visible = true;
-        // ^ To play transition
-      }
-      this.tooltip.visible = false;
     });
 
     // Demo code of skin library

@@ -1,181 +1,377 @@
 const { app, ipcMain } = require("electron");
-const { Client, Authenticator } = require("minecraft-launcher-core");
 const msmc = require("msmc");
 const path = require("path");
 const axios = require("axios");
 const https = require("https");
 const fs = require("fs");
-const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const crypto = require("crypto");
+
+// Polyfill fetch on Node runtimes that do not expose a WHATWG implementation (ex: Electron < 20)
+try {
+  if (typeof globalThis.fetch !== "function" || typeof globalThis.ReadableStream === "undefined") {
+    const { fetch, Headers, Request, Response, FormData, File, Blob } = require("undici");
+    globalThis.fetch = fetch;
+    if (!globalThis.Headers && Headers) globalThis.Headers = Headers;
+    if (!globalThis.Request && Request) globalThis.Request = Request;
+    if (!globalThis.Response && Response) globalThis.Response = Response;
+    if (!globalThis.FormData && FormData) globalThis.FormData = FormData;
+    if (!globalThis.Blob && Blob) globalThis.Blob = Blob;
+    if (!globalThis.File && File) globalThis.File = File;
+  }
+} catch (error) {
+  // Si le polyfill échoue, minecraft-java-core lèvera une erreur explicite plus tard.
+}
+
+const { Launch } = require("minecraft-java-core");
+const remoteConfig = require("../config/remoteServer.json");
 
 const berry = require("./logger")();
 
 module.exports = (win) => {
   class GameManager {
     constructor() {
-      this.minecraftDir = process.platform == "win32" ? path.join(app.getPath("appData"), ".minecraft") : process.platform == "darwin" ? path.join(app.getPath("appData"), "minecraft") : process.platform == "linux" ? path.join(app.getPath("home"), ".minecraft") : null;
+      this.minecraftDir = process.platform === "win32"
+        ? path.join(app.getPath("appData"), ".minecraft")
+        : process.platform === "darwin"
+          ? path.join(app.getPath("appData"), "minecraft")
+          : process.platform === "linux"
+            ? path.join(app.getPath("home"), ".minecraft")
+            : null;
       this.alreadyLaunched = false;
     }
 
-    async downloadJava(javaVersionCode) {
-      return new Promise(async (resolve, reject) => {
-        const javaPath = path.join(this.minecraftDir, "flexberry-jre", javaVersionCode, "bin", "javaw.exe");
-        if (fs.existsSync(javaPath)) {
-          win.webContents.send("progress", "Required Java is already installed");
-          return resolve(javaPath);
-        } else {
-          require("./javaManager")(javaVersionCode)
-            .then(async (java) => {
-              try {
-                let res = await axios(java.manifest.url);
-                const files = Object.keys(res.data.files).map((file) => {
-                  return { name: file, downloads: res.data.files[file].downloads, type: res.data.files[file].type };
-                });
+    stripShaPrefix(hash) {
+      return (hash || "").toString().replace(/^sha1:/i, "").toLowerCase();
+    }
 
-                let directory = files.filter((file) => file.type == "directory");
-                let filesToDownload = files.filter((file) => file.type == "file");
+    sanitizeRelativePath(relativePath) {
+      const normalised = path.normalize(relativePath || "").replace(/^([/\\])+/, "");
+      if (!normalised || normalised.startsWith("..")) {
+        throw new Error(`Unsafe relative path: ${relativePath}`);
+      }
+      return normalised;
+    }
 
-                let javaDirs = [this.minecraftDir, "flexberry-jre", javaVersionCode]
-                javaDirs.forEach((dir, i) => {
-                  let _dir = javaDirs.slice(0, i + 1).join(path.sep);
-                  if (!fs.existsSync(_dir)) {
-                    berry.log(`Creating directory ${_dir}`, "gameManager");
-                    win.webContents.send("progress", "Creating directory: " + _dir);
-                    fs.mkdirSync(_dir);
-                  }
-                });
+    resolveDownloadTask(descriptor, defaultRelativePath, baseDir) {
+      if (!descriptor)
+        return null;
+      const result = typeof descriptor === "string" ? { url: descriptor } : descriptor;
+      const url = result?.url || result?.href || (typeof descriptor === "string" ? descriptor : undefined);
+      if (!url)
+        return null;
+      const relativePath = result?.path || result?.name || defaultRelativePath;
+      if (!relativePath)
+        return null;
+      const safeRelative = this.sanitizeRelativePath(relativePath);
+      const destination = path.resolve(baseDir, safeRelative);
+      if (!destination.startsWith(path.resolve(baseDir))) {
+        throw new Error(`Resolved path escapes base directory: ${destination}`);
+      }
+      return {
+        url,
+        destination,
+        sha1: result?.sha1 || result?.hash || result?.checksum,
+        size: result?.size
+      };
+    }
 
-                directory.forEach((dir) => {
-                  berry.log(`Creating directory ${dir.name}`, "gameManager");
-                  win.webContents.send("progress", "Creating directory: " + dir.name);
-                  fs.mkdirSync(path.join(this.minecraftDir, "flexberry-jre", javaVersionCode, dir.name));
-                });
+    async hashFile(filePath) {
+      return new Promise((resolve, reject) => {
+        const hash = crypto.createHash("sha1");
+        const stream = fs.createReadStream(filePath);
+        stream.on("error", reject);
+        stream.on("data", data => hash.update(data));
+        stream.on("end", () => resolve(hash.digest("hex")));
+      });
+    }
 
-                let downloadedFiles = 0;
-                for (let file of filesToDownload) {
-                  win.webContents.send("progress", { type: "Java", task: downloadedFiles, total: filesToDownload.length });
-                  let download = await axios.get(file.downloads["raw"].url, { responseType: "stream", timeout: 2147483647, httpsAgent: new https.Agent({ keepAlive: true }) });
-                  let stream = fs.createWriteStream(path.join(this.minecraftDir, "flexberry-jre", javaVersionCode, file.name));
-                  download.data.pipe(stream);
-                  stream.on("finish", () => {
-                    downloadedFiles++;
-                    win.webContents.send("progress", { type: "Java", task: downloadedFiles, total: filesToDownload.length });
-                    berry.log(downloadedFiles + " of " + filesToDownload.length + " files downloaded (" + file.name + ")", "gameManager");
-                    if (downloadedFiles == filesToDownload.length) {
-                      return resolve(javaPath);
-                    }
-                  });
-                }
-              } catch (err) {
-                berry.error(err);
-                return reject("Could not download java")
-              }
-            })
-            .catch((err) => {
-              berry.error(err);
-              return reject(err);
-            });
+    async isFileUpToDate(destination, sha1) {
+      if (!fs.existsSync(destination))
+        return false;
+      if (!sha1 || remoteConfig?.validateChecksums === false)
+        return true;
+      try {
+        const localHash = await this.hashFile(destination);
+        return localHash === this.stripShaPrefix(sha1);
+      } catch (err) {
+        berry.error(`Failed to verify checksum for ${destination}: ${err.message}`, "gameManager");
+        return false;
+      }
+    }
+
+    async downloadTask(task) {
+      if (!task)
+        return;
+      await fs.promises.mkdir(path.dirname(task.destination), { recursive: true });
+      if (await this.isFileUpToDate(task.destination, task.sha1))
+        return;
+      const response = await axios.get(task.url, {
+        responseType: "stream",
+        timeout: 2147483647,
+        httpsAgent: new https.Agent({ keepAlive: true })
+      });
+      await new Promise((resolve, reject) => {
+        const writer = fs.createWriteStream(task.destination);
+        response.data.pipe(writer);
+        writer.on("finish", resolve);
+        writer.on("error", reject);
+      });
+      if (task.sha1 && remoteConfig?.validateChecksums !== false) {
+        const localHash = await this.hashFile(task.destination);
+        if (localHash !== this.stripShaPrefix(task.sha1)) {
+          throw new Error(`Checksum mismatch for ${task.destination}`);
+        }
+      }
+    }
+
+    async syncRemoteResources(instance, profile) {
+      const gameDir = profile?.directory || instance?.gameDirectory || this.minecraftDir;
+      if (!fs.existsSync(gameDir)) {
+        await fs.promises.mkdir(gameDir, { recursive: true });
+      }
+
+      const tasks = [];
+
+      const mods = Array.isArray(instance.mods) ? instance.mods : [];
+      mods.forEach((mod) => {
+        const fallbackName = mod?.name || path.basename((mod?.url || "").split("?")[0] || "");
+        const defaultRelative = mod?.path || path.join("mods", fallbackName);
+        try {
+          const task = this.resolveDownloadTask(mod, defaultRelative, gameDir);
+          task && tasks.push({ ...task, label: fallbackName });
+        } catch (err) {
+          berry.error(`Skipping mod due to invalid path: ${err.message}`, "gameManager");
+        }
+      });
+
+      const extraFiles = Array.isArray(instance.files) ? instance.files : [];
+      extraFiles.forEach((file) => {
+        const fallbackName = file?.name || path.basename((file?.url || "").split("?")[0] || "");
+        const defaultRelative = file?.path || fallbackName;
+        try {
+          const task = this.resolveDownloadTask(file, defaultRelative, gameDir);
+          task && tasks.push({ ...task, label: fallbackName });
+        } catch (err) {
+          berry.error(`Skipping file due to invalid path: ${err.message}`, "gameManager");
+        }
+      });
+
+      if (!tasks.length) {
+        return gameDir;
+      }
+
+      this.sendProgress({ type: "remote", task: 0, total: tasks.length });
+      let completed = 0;
+      for (const task of tasks) {
+        await this.downloadTask(task);
+        completed++;
+        this.sendProgress({ type: "remote", task: completed, total: tasks.length, file: task.label });
+      }
+      return gameDir;
+    }
+
+    extractJavaVersion(component) {
+      if (!component || typeof component !== "string")
+        return null;
+      const match = component.match(/(\d+)/);
+      return match ? match[1] : null;
+    }
+
+    buildMemoryOptions(profile, instance) {
+      const fallback = Number(profile?.memory || instance?.memory || remoteConfig?.defaultMemory || 4096);
+      const max = Number.isFinite(fallback) && fallback > 0 ? fallback : 4096;
+      const min = Math.max(max - 512, 512);
+      return {
+        min: `${min}M`,
+        max: `${max}M`
+      };
+    }
+
+    buildLoaderOptions(instance) {
+      const loader = instance?.loader || {};
+      if (!loader.type) {
+        return {
+          enable: false,
+          type: null,
+          build: "latest",
+          path: "./loader"
+        };
+      }
+      const type = String(loader.type || "").toLowerCase();
+      const build = String(loader.version || loader.build || "latest").toLowerCase();
+      const loaderPath = path.join("loader", instance?.id || type).replace(/\\/g, "/");
+      const options = {
+        enable: true,
+        type,
+        build,
+        path: loaderPath
+      };
+      const installer = loader.installer || instance.installer || instance.installerUrl;
+      if (installer) {
+        options.installer = installer;
+      }
+      return options;
+    }
+
+    resolveAuthenticator(account) {
+      if (account?.profile) {
+        try {
+          return msmc.getMCLC().getAuth(account.profile);
+        } catch (error) {
+          berry.error(`Failed to convert MSMC profile to authenticator: ${error?.message || error}`, "gameManager");
+        }
+      }
+
+      if (typeof account === "string") {
+        return this.createOfflineAuthenticator(account);
+      }
+
+      const fallbackName = account?.profile?.name
+        || account?.username
+        || `Player${Math.floor(Math.random() * 1000) + 100}`;
+      return this.createOfflineAuthenticator(fallbackName);
+    }
+
+    createOfflineAuthenticator(name) {
+      const uuid = crypto.randomUUID().replace(/-/g, "");
+      return {
+        access_token: "0",
+        client_token: crypto.randomUUID(),
+        uuid,
+        name,
+        meta: {
+          type: "offline",
+          demo: false
+        },
+        user_properties: "{}"
+      };
+    }
+
+    sendProgress(payload) {
+      if (!win || win.isDestroyed()) {
+        return;
+      }
+      win.webContents.send("progress", payload);
+    }
+
+    attachLauncherEvents(launcher, instanceName) {
+      launcher.on("progress", (progress, total, element) => {
+        const type = typeof element === "string"
+          ? element
+          : element?.type || element?.name || "download";
+        const safeTotal = total && Number.isFinite(total) && total > 0 ? total : 1;
+        const safeTask = Number.isFinite(progress) ? progress : 0;
+        this.sendProgress({ type, task: safeTask, total: safeTotal });
+      });
+      launcher.on("extract", (entry) => {
+        this.sendProgress(`Extraction ${entry}`);
+      });
+      launcher.on("patch", (message) => {
+        this.sendProgress(message);
+      });
+      launcher.on("speed", (speed) => {
+        if (Number.isFinite(speed)) {
+          this.sendProgress(`Vitesse de téléchargement : ${Math.round(speed)} kB/s`);
+        }
+      });
+      launcher.on("estimated", (eta) => {
+        if (Number.isFinite(eta)) {
+          this.sendProgress(`Temps restant estimé : ${Math.round(eta)} s`);
+        }
+      });
+      launcher.on("data", (line) => {
+        if (typeof line === "string") {
+          process.stdout.write(line);
+        }
+        if (win && !win.isDestroyed() && win.isVisible()) {
+          this.sendProgress({ action: "ui", state: true });
+          win.hide();
+        }
+      });
+      launcher.on("close", () => {
+        berry.log("Minecraft closed", "gameManager");
+        this.alreadyLaunched = false;
+        this.sendProgress({ action: "ui", state: false });
+        if (win && !win.isDestroyed() && !win.isVisible()) {
+          win.show();
+        }
+      });
+      launcher.on("error", (error) => {
+        berry.error(error, "gameManager");
+        this.sendProgress({ type: "error", error: error?.message || String(error) });
+        if (win && !win.isDestroyed() && !win.isVisible()) {
+          win.show();
         }
       });
     }
 
     async launch(arg) {
-      return new Promise(async (resolve, reject) => {
-        let versionMetaURL = arg.url || arg.actualVersion.url;
-        let versionMeta = {};
-        try {
-          versionMeta = (await axios.get(versionMetaURL)).data;
-        } catch (err) {
-          berry.error("Could not get version meta Stack:\n" + err?.stack, "gameManager");
-          reject({ code: 777, error: "Could not download version meta, skipping automatic java download" });
-        }
-        const javaVersionCode = versionMeta?.javaVersion?.component || "jre-legacy";
-        /*
-          currently only 1.6.x versions does not have javaVersion.component property, jre-legacy is used instead
-          if Mojang decides to change the API, it'll attemp to use jre-legacy for all versions
-          and jre-legacy won't launch versions over 1.16
-        */
-        let javaPath;
-        try {
-          javaPath = await this.downloadJava(javaVersionCode)
-        } catch (err) {
-          win.webContents.send("progress", "Could not download java, skipping automatic java download");
-          reject({ code: 778, error: "Could not download java, " + err });
-        }
-        berry.log("Java path: " + javaPath, "gameManager");
-        const launcher = new Client();
-        let version = {
-          number: arg.actualVersion?.id || arg.id,
-          type: arg.type
-        }
-        if (arg.actualVersion)
-          version.custom = arg.id;
+      const instance = arg?.remote || arg || {};
+      const profile = arg?.profile || {};
+      const instanceName = profile?.appearance?.name || instance?.name || instance?.id || "Minecraft";
+      const authenticator = this.resolveAuthenticator(arg?.account);
 
-        berry.log("Launching " + (version.custom || version.number) + " with account " + arg.account?.profile?.name || "???", "gameManager");
-        const account = msmc.getMCLC().getAuth(arg.account.profile);
-        const launcherOptions = {
-          clientPackage: null,
-          root: this.minecraftDir,
-          version,
-          authorization: account || Authenticator.getAuth(account.username || "flexberry" + Math.floor(Math.random() * 1000) + 100),
-          memory: {
-            max: (+arg.profile.memory) + "M",
-            min: (+arg.profile.memory) - 512 + "M",
-          },
-          overrides: {
-            gameDirectory: arg.profile.directory || this.minecraftDir,
-          }
-        }
-        javaPath && (launcherOptions.javaPath = javaPath);
-        
-        launcher.on("progress", (e) => {
-          win.webContents.send("progress", e);
-        });
+      try {
+        this.sendProgress("Synchronising files with remote server");
+        await this.syncRemoteResources(instance, profile);
+      } catch (err) {
+        berry.error(`Failed to synchronise resources: ${err?.message || err}`, "gameManager");
+        throw { code: 779, error: err?.message || err };
+      }
 
-        launcher.on("data", (e) => {
-          console.log(e);
-        });
+      const memory = this.buildMemoryOptions(profile, instance);
+      const javaVersion = this.extractJavaVersion(instance?.javaComponent || instance?.java);
+      const loader = this.buildLoaderOptions(instance);
 
-        launcher.on("debug", (e) => {
-          console.log(e);
-        });
+      const launcherOptions = {
+        path: this.minecraftDir.replace(/\\/g, "/"),
+        authenticator,
+        version: instance.minecraftVersion || instance.id || "latest_release",
+        instance: instanceName,
+        verify: instance.verify ?? false,
+        ignored: Array.isArray(instance.ignored) ? instance.ignored : [],
+        JVM_ARGS: Array.isArray(instance.jvmArgs) ? instance.jvmArgs : [],
+        GAME_ARGS: Array.isArray(instance.gameArgs) ? instance.gameArgs : [],
+        memory,
+        loader
+      };
 
-        await wait(1000);
-        launcher.launch(launcherOptions).then(() => {
-          this.alreadyLaunched = true;
-          resolve(launcher);
-        }).catch(err => {
-          berry.error(err, "gameManager");
-          reject({
-            code: 580,
-            error: err
-          });
-        });
-      });
+      if (!loader.enable) {
+        delete launcherOptions.loader;
+      }
+
+      if (javaVersion) {
+        launcherOptions.java = {
+          version: javaVersion,
+          type: "jre",
+          path: null
+        };
+      }
+
+      const launcher = new Launch();
+      this.attachLauncherEvents(launcher, instanceName);
+
+      try {
+        await launcher.Launch(launcherOptions);
+        this.alreadyLaunched = true;
+        berry.log(`Launch command issued for ${instanceName}`, "gameManager");
+        this.sendProgress("Launching");
+      } catch (err) {
+        berry.error(`Failed to start Minecraft: ${err?.message || err}`, "gameManager");
+        throw { code: 580, error: err?.message || err };
+      }
     }
   }
 
   const Minecraft = new GameManager();
 
   ipcMain.on("launch", async (event, arg) => {
-    win.webContents.send("progress", { action: "ui", state: true });
-    Minecraft.launch(arg).then((instance) => {
-      win.webContents.send("progress", "Launching");
-      instance.on("data", (d) => {
-        // berry.log("[Minecraft] " + d, "gameManager", true);
-        if (win.isVisible()) {
-          win.webContents.send("progress", { action: "ui", state: true });
-          win.hide();
-        }
-      });
-      instance.on("close", (d) => {
-        berry.log("Minecraft is closed: " + d);
-        if (!win.isVisible()) {
-          win.webContents.send("progress", { action: "ui", state: false });
-          win.show();
-        }
-      });
-    }).catch(err => {
-      berry.error(err, "gameManager");
-    });
+    Minecraft.sendProgress({ action: "ui", state: true });
+    try {
+      await Minecraft.launch(arg);
+    } catch (err) {
+      Minecraft.sendProgress({ type: "error", error: err?.error || err?.message || String(err) });
+      Minecraft.sendProgress({ action: "ui", state: false });
+    }
   });
-}
+};

@@ -1,0 +1,6 @@
+{
+  "manifestUrl": "https://v2sakmclaunch.websr.fr/public/instance.php",
+  "timeout": 15000,
+  "defaultMemory": 4096,
+  "validateChecksums": true
+}

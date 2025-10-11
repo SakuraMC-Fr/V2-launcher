@@ -326,6 +326,12 @@ input:focus {
   flex: 2;
 }
 
+.addProfile.remoteDisabled {
+  cursor: default;
+  pointer-events: none;
+  opacity: .6;
+}
+
 .profilesSearch {
   flex: 2.5;
 }
@@ -340,11 +346,8 @@ input:focus {
 }
 
 .profile {
-  display: grid;
-  gap: 6px;
-  grid-template-columns: calc(100% - 128px) 128px;
-  text-overflow: ellipsis;
-  overflow: hidden;
+  display: block;
+  width: 100%;
 }
 
 .profile:not(:first-child) {
