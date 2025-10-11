@@ -7,6 +7,7 @@ const http = require("http");
 const { URL } = require("url");
 const fs = require("fs");
 const crypto = require("crypto");
+const { ensureFetchPolyfill } = require("./fetchPolyfill");
 
 const berry = require("./logger")();
 const { enableUndiciDebugLogging, setDebugLogger } = require("./undiciDebug");
