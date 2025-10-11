@@ -10,6 +10,7 @@ let mainWindow;
 let isEverythingLoadedCorrectly = false;
 
 const berry = require("./modules/logger")();
+require("./modules/globalErrorHandling").setupGlobalErrorHandling(berry);
 
 berry.log("Starting Flexberry Launcher...");
 
