@@ -1,6 +1,5 @@
 "use strict";
 
-const suppressedPromises = new WeakSet();
 let initialized = false;
 let originalEmitWarning = null;
 
@@ -25,15 +24,6 @@ function isTerminatedFetchError(reason) {
   const name = typeof reason.name === "string" ? reason.name.toLowerCase() : "";
 
   return code === "ABORT_ERR" || name === "aborterror";
-}
-
-function safelyHandlePromise(promise) {
-  if (!promise || typeof promise.catch !== "function" || suppressedPromises.has(promise)) {
-    return;
-  }
-
-  promise.catch(() => {});
-  suppressedPromises.add(promise);
 }
 
 function shouldSuppressWarningPayload(warning, options) {
@@ -113,10 +103,9 @@ function setupGlobalErrorHandling(logger) {
     }
   };
 
-  process.on("unhandledRejection", (reason, promise) => {
+  process.on("unhandledRejection", (reason) => {
     if (isTerminatedFetchError(reason)) {
       emitDebug("Suppressed undici fetch termination rejection.");
-      safelyHandlePromise(promise);
       return;
     }
 
@@ -126,12 +115,6 @@ function setupGlobalErrorHandling(logger) {
         : String(reason);
 
     emitError(`Unhandled promise rejection: ${description}`);
-  });
-
-  process.on("rejectionHandled", (promise) => {
-    if (suppressedPromises.has(promise)) {
-      suppressedPromises.delete(promise);
-    }
   });
 
   if (!originalEmitWarning) {
