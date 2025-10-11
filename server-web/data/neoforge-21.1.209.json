@@ -10,7 +10,7 @@
       "--fml.neoFormVersion",
       "20240808.144430",
       "--launchTarget",
-      "forgeclient",
+      "fmlclient",
       "--uuid",
       "${auth_uuid}",
       "--accessToken",
