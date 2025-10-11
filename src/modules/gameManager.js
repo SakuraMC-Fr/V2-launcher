@@ -11,8 +11,6 @@ const { ensureFetchPolyfill } = require("./fetchPolyfill");
 
 ensureFetchPolyfill();
 
-installFetchPolyfill();
-
 const { Launch } = require("minecraft-java-core");
 const remoteConfig = require("../config/remoteServer.json");
 

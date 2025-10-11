@@ -14,6 +14,46 @@ function bindGlobal(name, value) {
   }
 }
 
+function ensureWebStreams() {
+  if (
+    typeof globalThis.ReadableStream !== "undefined" &&
+    typeof globalThis.WritableStream !== "undefined" &&
+    typeof globalThis.TransformStream !== "undefined"
+  ) {
+    return { ensured: true };
+  }
+
+  try {
+    // "stream/web" is available in Node.js v16.5+ and Electron builds based on it.
+    const streamWeb = require("stream/web");
+    const {
+      ReadableStream,
+      WritableStream,
+      TransformStream,
+      ByteLengthQueuingStrategy,
+      CountQueuingStrategy,
+      CompressionStream,
+      DecompressionStream,
+      TextDecoderStream,
+      TextEncoderStream,
+    } = streamWeb;
+
+    bindGlobal("ReadableStream", ReadableStream);
+    bindGlobal("WritableStream", WritableStream);
+    bindGlobal("TransformStream", TransformStream);
+    bindGlobal("ByteLengthQueuingStrategy", ByteLengthQueuingStrategy);
+    bindGlobal("CountQueuingStrategy", CountQueuingStrategy);
+    bindGlobal("CompressionStream", CompressionStream);
+    bindGlobal("DecompressionStream", DecompressionStream);
+    bindGlobal("TextDecoderStream", TextDecoderStream);
+    bindGlobal("TextEncoderStream", TextEncoderStream);
+
+    return { ensured: true };
+  } catch (error) {
+    return { ensured: false, error };
+  }
+}
+
 function ensureFetchPolyfill() {
   if (ensured && typeof globalThis.fetch === "function") {
     return;
@@ -24,11 +64,20 @@ function ensureFetchPolyfill() {
     return;
   }
 
+  const streamResult = ensureWebStreams();
+
   let undici;
   try {
     undici = require("undici");
   } catch (error) {
-    const detail = error && error.message ? `: ${error.message}` : "";
+    const details = [];
+    if (error && error.message) {
+      details.push(error.message);
+    }
+    if (!streamResult.ensured && streamResult.error) {
+      details.push(`Failed to polyfill Web Streams: ${streamResult.error.message}`);
+    }
+    const detail = details.length > 0 ? `: ${details.join("; ")}` : "";
     throw new Error(`Unable to install Fetch polyfill from 'undici'${detail}`);
   }
 
