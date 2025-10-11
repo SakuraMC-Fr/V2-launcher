@@ -105,7 +105,6 @@ createApp({
         profile: selectedProfile,
         account: toRaw(this.accounts.find(account => account.isSelected)) || ("flexberry" + Math.floor(Math.random() * 1000) + 100)
       }
-      console.log(launchProfile);
       this.toggleTab();
       this.loadingStates.launcher = true;
       this.progress.state = "Preparing...";
