@@ -12,19 +12,6 @@ let isEverythingLoadedCorrectly = false;
 const berry = require("./modules/logger")();
 require("./modules/globalErrorHandling").setupGlobalErrorHandling(berry);
 
-process.on("unhandledRejection", (reason) => {
-  const message = (reason && typeof reason === "object")
-    ? reason.stack || reason.message || reason.toString()
-    : String(reason);
-
-  if (reason && typeof reason === "object" && reason.message === "terminated") {
-    berry.debug("Ignoring undici fetch termination (handled globally).");
-    return;
-  }
-
-  berry.error(`Unhandled promise rejection: ${message}`);
-});
-
 berry.log("Starting Flexberry Launcher...");
 
 function checkForUpdates() {

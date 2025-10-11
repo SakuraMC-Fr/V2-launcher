@@ -2,6 +2,7 @@
 
 const suppressedPromises = new WeakSet();
 let initialized = false;
+let originalEmitWarning = null;
 
 function isTerminatedFetchError(reason) {
   if (!reason) {
@@ -35,6 +36,62 @@ function safelyHandlePromise(promise) {
   suppressedPromises.add(promise);
 }
 
+function shouldSuppressWarningPayload(warning, options) {
+  if (isTerminatedFetchError(warning)) {
+    return true;
+  }
+
+  const parts = [];
+
+  if (typeof warning === "string") {
+    parts.push(warning);
+  } else if (warning && typeof warning === "object") {
+    if (typeof warning.message === "string") {
+      parts.push(warning.message);
+    }
+    if (typeof warning.stack === "string") {
+      parts.push(warning.stack);
+    }
+    if (typeof warning.name === "string") {
+      parts.push(warning.name);
+    }
+    if (typeof warning.code === "string") {
+      parts.push(warning.code);
+    }
+  }
+
+  const normaliseOptionValue = (value) => {
+    if (!value) {
+      return;
+    }
+    if (typeof value === "string") {
+      parts.push(value);
+      return;
+    }
+    if (typeof value === "object") {
+      Object.keys(value).forEach((key) => {
+        const optionValue = value[key];
+        if (typeof optionValue === "string") {
+          parts.push(optionValue);
+        }
+      });
+    }
+  };
+
+  if (Array.isArray(options)) {
+    options.forEach(normaliseOptionValue);
+  } else {
+    normaliseOptionValue(options);
+  }
+
+  if (parts.length === 0) {
+    return false;
+  }
+
+  const combined = parts.join("\n").toLowerCase();
+  return combined.includes("terminated");
+}
+
 function setupGlobalErrorHandling(logger) {
   if (initialized) {
     return;
@@ -53,14 +110,6 @@ function setupGlobalErrorHandling(logger) {
       logger.error(message, "globalErrorHandling");
     } else {
       console.error(message);
-    }
-  };
-
-  const emitWarn = (message) => {
-    if (logger && typeof logger.log === "function") {
-      logger.log(message, "globalErrorHandling");
-    } else {
-      console.warn(message);
     }
   };
 
@@ -85,19 +134,32 @@ function setupGlobalErrorHandling(logger) {
     }
   });
 
-  process.on("warning", (warning) => {
-    if (
-      warning &&
-      warning.name === "UnhandledPromiseRejectionWarning" &&
-      typeof warning.message === "string" &&
-      warning.message.toLowerCase().includes("terminated")
-    ) {
+  if (!originalEmitWarning) {
+    originalEmitWarning = process.emitWarning.bind(process);
+  }
+
+  process.emitWarning = function patchedEmitWarning(warning, ...args) {
+    if (shouldSuppressWarningPayload(warning, args)) {
       emitDebug("Filtered undici fetch termination warning.");
       return;
     }
 
-    emitWarn(warning.stack || warning.message || warning);
-  });
+    if (logger && typeof logger.log === "function") {
+      try {
+        const payload =
+          typeof warning === "string"
+            ? warning
+            : warning && typeof warning === "object"
+              ? warning.stack || warning.message || warning.toString()
+              : String(warning);
+        logger.log(payload, "globalErrorHandling");
+      } catch (error) {
+        console.warn(error);
+      }
+    }
+
+    return originalEmitWarning(warning, ...args);
+  };
 
   initialized = true;
 }
