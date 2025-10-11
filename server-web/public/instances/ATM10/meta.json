@@ -1,7 +1,8 @@
 {
   "name": "All The Mods 10",
   "type": "release",
-  "javaComponent": "jre-17",
-  "minecraftVersion": "1.20.1",
-  "latest": true
+  "javaComponent": "jre-21",
+  "minecraftVersion": "1.21.1",
+  "latest": true,
+  "releaseTime": "2025-10-11T13:53:08+00:00"
 }
