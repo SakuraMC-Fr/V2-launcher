@@ -3,24 +3,13 @@ const msmc = require("msmc");
 const path = require("path");
 const axios = require("axios");
 const https = require("https");
+const http = require("http");
+const { URL } = require("url");
 const fs = require("fs");
 const crypto = require("crypto");
+const { ensureFetchPolyfill } = require("./fetchPolyfill");
 
-// Polyfill fetch on Node runtimes that do not expose a WHATWG implementation (ex: Electron < 20)
-try {
-  if (typeof globalThis.fetch !== "function" || typeof globalThis.ReadableStream === "undefined") {
-    const { fetch, Headers, Request, Response, FormData, File, Blob } = require("undici");
-    globalThis.fetch = fetch;
-    if (!globalThis.Headers && Headers) globalThis.Headers = Headers;
-    if (!globalThis.Request && Request) globalThis.Request = Request;
-    if (!globalThis.Response && Response) globalThis.Response = Response;
-    if (!globalThis.FormData && FormData) globalThis.FormData = FormData;
-    if (!globalThis.Blob && Blob) globalThis.Blob = Blob;
-    if (!globalThis.File && File) globalThis.File = File;
-  }
-} catch (error) {
-  // Si le polyfill échoue, minecraft-java-core lèvera une erreur explicite plus tard.
-}
+ensureFetchPolyfill();
 
 const { Launch } = require("minecraft-java-core");
 const remoteConfig = require("../config/remoteServer.json");
@@ -105,6 +94,7 @@ module.exports = (win) => {
       await fs.promises.mkdir(path.dirname(task.destination), { recursive: true });
       if (await this.isFileUpToDate(task.destination, task.sha1))
         return;
+      ensureFetchPolyfill();
       const response = await axios.get(task.url, {
         responseType: "stream",
         timeout: 2147483647,
@@ -306,6 +296,7 @@ module.exports = (win) => {
     }
 
     async launch(arg) {
+      ensureFetchPolyfill();
       const instance = arg?.remote || arg || {};
       const profile = arg?.profile || {};
       const instanceName = profile?.appearance?.name || instance?.name || instance?.id || "Minecraft";
