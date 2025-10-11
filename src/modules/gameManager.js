@@ -345,11 +345,16 @@ module.exports = (win) => {
         JVM_ARGS: Array.isArray(instance.jvmArgs) ? instance.jvmArgs : [],
         GAME_ARGS: Array.isArray(instance.gameArgs) ? instance.gameArgs : [],
         memory,
-        loader
+        loader,
       };
 
       if (!loader.enable) {
         delete launcherOptions.loader;
+      }
+
+      const timeout = Number(instance.timeout || remoteConfig?.timeout);
+      if (Number.isFinite(timeout) && timeout > 0) {
+        launcherOptions.timeout = timeout;
       }
 
       if (javaVersion) {
