@@ -324,6 +324,7 @@ module.exports = (win) => {
       const authenticator = this.resolveAuthenticator(arg?.account);
 
       try {
+        berry.log(`Preparing to launch ${instanceName}`, "gameManager");
         this.sendProgress("Synchronising files with remote server");
         await this.syncRemoteResources(instance, profile);
       } catch (err) {
@@ -369,10 +370,12 @@ module.exports = (win) => {
       this.attachLauncherEvents(launcher, instanceName);
 
       try {
+        berry.log(`Starting Minecraft launch for ${instanceName}`, "gameManager");
         await launcher.Launch(launcherOptions);
         this.alreadyLaunched = true;
         berry.log(`Launch command issued for ${instanceName}`, "gameManager");
         this.sendProgress("Launching");
+        this.sendProgress({ type: "update", message: "Lancement du jeu..." });
       } catch (err) {
         berry.error(`Failed to start Minecraft: ${err?.message || err}`, "gameManager");
         throw { code: 580, error: err?.message || err };
