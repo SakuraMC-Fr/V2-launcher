@@ -7,144 +7,9 @@ const http = require("http");
 const { URL } = require("url");
 const fs = require("fs");
 const crypto = require("crypto");
+const { ensureFetchPolyfill } = require("./fetchPolyfill");
 
-// Polyfill fetch on Node runtimes that do not expose a WHATWG implementation (ex: Electron < 20)
-function installFetchPolyfill() {
-  try {
-    if (typeof globalThis.fetch !== "function" || typeof globalThis.ReadableStream === "undefined") {
-      const { fetch, Headers, Request, Response, FormData, File, Blob } = require("undici");
-      globalThis.fetch = globalThis.fetch || fetch;
-      if (!globalThis.Headers && Headers) globalThis.Headers = Headers;
-      if (!globalThis.Request && Request) globalThis.Request = Request;
-      if (!globalThis.Response && Response) globalThis.Response = Response;
-      if (!globalThis.FormData && FormData) globalThis.FormData = FormData;
-      if (!globalThis.Blob && Blob) globalThis.Blob = Blob;
-      if (!globalThis.File && File) globalThis.File = File;
-    }
-  } catch (error) {
-    // Fallback to a minimal fetch implementation if undici is unavailable (e.g. network installs with Node < 18)
-    if (typeof globalThis.fetch !== "function") {
-      const MAX_REDIRECTS = 5;
-
-      class SimpleHeaders {
-        constructor(raw = {}) {
-          this.map = new Map();
-          Object.entries(raw).forEach(([key, value]) => {
-            if (Array.isArray(value)) {
-              this.map.set(key.toLowerCase(), value.join(", "));
-            } else if (typeof value !== "undefined") {
-              this.map.set(key.toLowerCase(), String(value));
-            }
-          });
-        }
-
-        get(name) {
-          return this.map.get(String(name).toLowerCase()) ?? null;
-        }
-
-        has(name) {
-          return this.map.has(String(name).toLowerCase());
-        }
-
-        forEach(callback) {
-          for (const [key, value] of this.map.entries()) {
-            callback(value, key, this);
-          }
-        }
-      }
-
-      class SimpleResponse {
-        constructor(buffer, { statusCode, statusMessage, headers, url }) {
-          this.ok = statusCode >= 200 && statusCode < 300;
-          this.status = statusCode;
-          this.statusText = statusMessage || "";
-          this.url = url;
-          this.headers = new SimpleHeaders(headers);
-          this._buffer = buffer;
-        }
-
-        async arrayBuffer() {
-          return this._buffer.buffer.slice(this._buffer.byteOffset, this._buffer.byteOffset + this._buffer.byteLength);
-        }
-
-        async text() {
-          return this._buffer.toString("utf-8");
-        }
-
-        async json() {
-          return JSON.parse(await this.text());
-        }
-      }
-
-      const simpleFetch = async function fetchWithNode(resource, options = {}, redirectCount = 0) {
-        if (redirectCount > MAX_REDIRECTS) {
-          throw new Error("fetch: too many redirects");
-        }
-
-        const url = new URL(resource, options?.baseURL || undefined);
-        const isHttps = url.protocol === "https:";
-        const transport = isHttps ? https : http;
-        const requestOptions = {
-          method: options.method || "GET",
-          headers: options.headers || {},
-          timeout: options.timeout,
-        };
-
-        return new Promise((resolve, reject) => {
-          const req = transport.request(url, requestOptions, (res) => {
-            const chunks = [];
-            res.on("data", (chunk) => chunks.push(chunk));
-            res.on("end", async () => {
-              const buffer = Buffer.concat(chunks);
-              const statusCode = res.statusCode || 0;
-              if ([301, 302, 303, 307, 308].includes(statusCode) && res.headers.location && options.redirect !== "manual") {
-                try {
-                  const nextUrl = new URL(res.headers.location, url);
-                  const nextOptions = {
-                    ...options,
-                    method: statusCode === 303 ? "GET" : options.method,
-                  };
-                  resolve(await simpleFetch(nextUrl.toString(), nextOptions, redirectCount + 1));
-                  return;
-                } catch (redirectError) {
-                  reject(redirectError);
-                  return;
-                }
-              }
-
-              resolve(new SimpleResponse(buffer, {
-                statusCode,
-                statusMessage: res.statusMessage,
-                headers: res.headers,
-                url: url.toString(),
-              }));
-            });
-          });
-
-          req.on("error", reject);
-
-          if (options.body) {
-            if (Buffer.isBuffer(options.body) || typeof options.body === "string") {
-              req.write(options.body);
-            } else if (typeof options.body === "object") {
-              req.write(JSON.stringify(options.body));
-            }
-          }
-
-          req.end();
-        });
-      };
-
-      globalThis.fetch = simpleFetch;
-      if (!globalThis.Headers) globalThis.Headers = SimpleHeaders;
-      if (!globalThis.Response) globalThis.Response = SimpleResponse;
-    }
-  }
-
-  if (typeof globalThis.fetch !== "function") {
-    throw new Error("Fetch API is not available and fallback polyfill could not be installed.");
-  }
-}
+ensureFetchPolyfill();
 
 installFetchPolyfill();
 
@@ -231,6 +96,7 @@ module.exports = (win) => {
       await fs.promises.mkdir(path.dirname(task.destination), { recursive: true });
       if (await this.isFileUpToDate(task.destination, task.sha1))
         return;
+      ensureFetchPolyfill();
       const response = await axios.get(task.url, {
         responseType: "stream",
         timeout: 2147483647,
@@ -432,6 +298,7 @@ module.exports = (win) => {
     }
 
     async launch(arg) {
+      ensureFetchPolyfill();
       const instance = arg?.remote || arg || {};
       const profile = arg?.profile || {};
       const instanceName = profile?.appearance?.name || instance?.name || instance?.id || "Minecraft";
