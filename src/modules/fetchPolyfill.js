@@ -1,5 +1,11 @@
 "use strict";
 
+const {
+  enableUndiciDebugLogging,
+  shouldEnableUndiciDebug,
+  wrapFetchWithDebug,
+} = require("./undiciDebug");
+
 let ensured = false;
 
 function bindGlobal(name, value) {
@@ -88,9 +94,10 @@ function ensureFetchPolyfill() {
   }
 
   const boundFetch = fetch.bind(globalThis);
-  globalThis.fetch = boundFetch;
+  const finalFetch = wrapFetchWithDebug(boundFetch);
+  globalThis.fetch = finalFetch;
   if (typeof global !== "undefined") {
-    global.fetch = boundFetch;
+    global.fetch = finalFetch;
   }
 
   bindGlobal("Headers", Headers);
@@ -101,6 +108,10 @@ function ensureFetchPolyfill() {
   bindGlobal("Blob", Blob);
 
   ensured = true;
+
+  if (shouldEnableUndiciDebug()) {
+    enableUndiciDebugLogging();
+  }
 }
 
 ensureFetchPolyfill();

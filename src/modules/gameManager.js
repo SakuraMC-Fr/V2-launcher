@@ -9,12 +9,18 @@ const fs = require("fs");
 const crypto = require("crypto");
 const { ensureFetchPolyfill } = require("./fetchPolyfill");
 
+const berry = require("./logger")();
+const { enableUndiciDebugLogging, setDebugLogger } = require("./undiciDebug");
+
+setDebugLogger(berry);
+enableUndiciDebugLogging(berry);
+
+const { ensureFetchPolyfill } = require("./fetchPolyfill");
+
 ensureFetchPolyfill();
 
 const { Launch } = require("minecraft-java-core");
 const remoteConfig = require("../config/remoteServer.json");
-
-const berry = require("./logger")();
 
 module.exports = (win) => {
   class GameManager {
@@ -92,8 +98,11 @@ module.exports = (win) => {
       if (!task)
         return;
       await fs.promises.mkdir(path.dirname(task.destination), { recursive: true });
-      if (await this.isFileUpToDate(task.destination, task.sha1))
+      berry.debug(`{remote:download:start} url=${task.url} dest=${task.destination}`, "gameManager");
+      if (await this.isFileUpToDate(task.destination, task.sha1)) {
+        berry.debug(`{remote:download:skip} ${task.destination} already up to date`, "gameManager");
         return;
+      }
       ensureFetchPolyfill();
       const response = await axios.get(task.url, {
         responseType: "stream",
@@ -106,6 +115,7 @@ module.exports = (win) => {
         writer.on("finish", resolve);
         writer.on("error", reject);
       });
+      berry.debug(`{remote:download:complete} dest=${task.destination}`, "gameManager");
       if (task.sha1 && remoteConfig?.validateChecksums !== false) {
         const localHash = await this.hashFile(task.destination);
         if (localHash !== this.stripShaPrefix(task.sha1)) {
@@ -147,16 +157,20 @@ module.exports = (win) => {
       });
 
       if (!tasks.length) {
+        berry.debug("{remote:tasks} no remote resources to download", "gameManager");
         return gameDir;
       }
 
       this.sendProgress({ type: "remote", task: 0, total: tasks.length });
+      berry.debug(`{remote:tasks} prepared ${tasks.length} download task(s)`, "gameManager");
       let completed = 0;
       for (const task of tasks) {
+        berry.debug(`{remote:download:queue} file=${task.label} url=${task.url}`, "gameManager");
         await this.downloadTask(task);
         completed++;
         this.sendProgress({ type: "remote", task: completed, total: tasks.length, file: task.label });
       }
+      berry.debug("{remote:tasks} all downloads completed", "gameManager");
       return gameDir;
     }
 
@@ -245,32 +259,40 @@ module.exports = (win) => {
     }
 
     attachLauncherEvents(launcher, instanceName) {
+      berry.debug(`[launcher] Attaching event listeners for ${instanceName}`, "gameManager");
       launcher.on("progress", (progress, total, element) => {
         const type = typeof element === "string"
           ? element
           : element?.type || element?.name || "download";
         const safeTotal = total && Number.isFinite(total) && total > 0 ? total : 1;
         const safeTask = Number.isFinite(progress) ? progress : 0;
+        berry.debug(`{launcher:progress} ${instanceName} type=${type} task=${safeTask} total=${safeTotal}`, "gameManager");
         this.sendProgress({ type, task: safeTask, total: safeTotal });
       });
       launcher.on("extract", (entry) => {
+        berry.debug(`{launcher:extract} ${instanceName} entry=${entry}`, "gameManager");
         this.sendProgress(`Extraction ${entry}`);
       });
       launcher.on("patch", (message) => {
+        berry.debug(`{launcher:patch} ${instanceName} message=${message}`, "gameManager");
         this.sendProgress(message);
       });
       launcher.on("speed", (speed) => {
         if (Number.isFinite(speed)) {
+          berry.debug(`{launcher:speed} ${instanceName} speed=${speed}`, "gameManager");
           this.sendProgress(`Vitesse de téléchargement : ${Math.round(speed)} kB/s`);
         }
       });
       launcher.on("estimated", (eta) => {
         if (Number.isFinite(eta)) {
+          berry.debug(`{launcher:eta} ${instanceName} seconds=${eta}`, "gameManager");
           this.sendProgress(`Temps restant estimé : ${Math.round(eta)} s`);
         }
       });
       launcher.on("data", (line) => {
         if (typeof line === "string") {
+          const preview = line.length > 120 ? `${line.slice(0, 117)}…` : line;
+          berry.debug(`{launcher:data} ${instanceName} line=${preview}`, "gameManager");
           process.stdout.write(line);
         }
         if (win && !win.isDestroyed() && win.isVisible()) {
@@ -279,6 +301,7 @@ module.exports = (win) => {
         }
       });
       launcher.on("close", () => {
+        berry.debug(`{launcher:close} ${instanceName}`, "gameManager");
         berry.log("Minecraft closed", "gameManager");
         this.alreadyLaunched = false;
         this.sendProgress({ action: "ui", state: false });
@@ -287,6 +310,7 @@ module.exports = (win) => {
         }
       });
       launcher.on("error", (error) => {
+        berry.debug(`{launcher:error} ${instanceName} -> ${error?.message || error}`, "gameManager");
         berry.error(error, "gameManager");
         this.sendProgress({ type: "error", error: error?.message || String(error) });
         if (win && !win.isDestroyed() && !win.isVisible()) {
