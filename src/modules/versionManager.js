@@ -11,6 +11,22 @@ const db = low(adapter)
 
 const berry = require("./logger")();
 
+function normaliseInstanceKey(value) {
+  const raw = (value ?? "").toString().trim();
+  const safe = raw.replace(/[^\w.-]+/g, "-").replace(/-+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+  return safe || "instance";
+}
+
+function buildDefaultInstanceDirectory(instance) {
+  const remotePath = typeof instance?.remotePath === "string" ? instance.remotePath.trim() : "";
+  if (remotePath) {
+    return remotePath.replace(/^([/\\])+/g, "").replace(/\\/g, "/");
+  }
+  const fallbackKey = instance?.id || instance?.name;
+  const folder = normaliseInstanceKey(fallbackKey);
+  return `instances/${folder}`;
+}
+
 db.defaults({ profiles: [] }).write();
 
 let [appData, minecraftDir, versionsDir] = [];
@@ -141,7 +157,7 @@ module.exports = (win) => {
           height: 600,
           width: 720
         };
-        const directory = existing?.directory || instance?.gameDirectory || "";
+        const directory = existing?.directory || instance?.gameDirectory || buildDefaultInstanceDirectory(instance);
         const memory = existing?.memory || instance?.memory || defaultMemory;
         const profile = {
           version: instance.id,

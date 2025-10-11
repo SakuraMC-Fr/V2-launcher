@@ -44,6 +44,47 @@ module.exports = (win) => {
       return normalised;
     }
 
+    normaliseInstanceKey(value) {
+      const raw = (value ?? "").toString().trim();
+      const safe = raw.replace(/[^\w.-]+/g, "-").replace(/-+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+      return safe || "instance";
+    }
+
+    resolveInstancePaths(instance, profile, fallbackName) {
+      const remotePath = typeof instance?.remotePath === "string" ? instance.remotePath.trim() : "";
+      const profileDirectory = typeof profile?.directory === "string" ? profile.directory.trim() : "";
+      const fallbackRelative = path.posix.join("instances", this.normaliseInstanceKey(instance?.id || fallbackName));
+      const candidate = profileDirectory || remotePath || fallbackRelative;
+      let safeRelative;
+      try {
+        safeRelative = this.sanitizeRelativePath(candidate);
+      } catch (err) {
+        berry.log(`Invalid instance directory '${candidate}' (${err.message}), using fallback`, "gameManager");
+        safeRelative = this.sanitizeRelativePath(fallbackRelative);
+      }
+      const absolutePath = path.resolve(this.minecraftDir, safeRelative);
+      const storage = safeRelative.split(/[\\/]/).filter(Boolean).pop() || this.normaliseInstanceKey(fallbackName);
+      return {
+        relative: safeRelative.replace(/\\/g, "/"),
+        absolute: absolutePath,
+        storage
+      };
+    }
+
+    resolveMinecraftVersion(instance) {
+      const loader = instance?.loader || {};
+      const legacyLoader = instance?.loadder || {};
+      const version = loader.minecraft
+        || loader.minecraft_version
+        || legacyLoader.minecraft_version
+        || instance?.minecraftVersion
+        || instance?.baseVersion
+        || instance?.version
+        || instance?.id
+        || "latest_release";
+      return version.toString();
+    }
+
     resolveDownloadTask(descriptor, defaultRelativePath, baseDir) {
       if (!descriptor)
         return null;
@@ -121,11 +162,8 @@ module.exports = (win) => {
       }
     }
 
-    async syncRemoteResources(instance, profile) {
-      const gameDir = profile?.directory || instance?.gameDirectory || this.minecraftDir;
-      if (!fs.existsSync(gameDir)) {
-        await fs.promises.mkdir(gameDir, { recursive: true });
-      }
+    async syncRemoteResources(instance, profile, gameDir) {
+      await fs.promises.mkdir(gameDir, { recursive: true });
 
       const tasks = [];
 
@@ -188,9 +226,11 @@ module.exports = (win) => {
       };
     }
 
-    buildLoaderOptions(instance) {
+    buildLoaderOptions(instance, storageName, targetVersion) {
       const loader = instance?.loader || {};
-      if (!loader.type) {
+      const legacyLoader = instance?.loadder || {};
+      const loaderType = loader.type || legacyLoader.loadder_type;
+      if (!loaderType) {
         return {
           enable: false,
           type: null,
@@ -198,16 +238,26 @@ module.exports = (win) => {
           path: "./loader"
         };
       }
-      const type = String(loader.type || "").toLowerCase();
-      const build = String(loader.version || loader.build || "latest").toLowerCase();
-      const loaderPath = path.join("loader", instance?.id || type).replace(/\\/g, "/");
+      const type = String(loaderType || "").toLowerCase();
+      const build = String(loader.version || loader.build || legacyLoader.loadder_version || "latest").toLowerCase();
+      const minecraftVersion = loader.minecraft
+        || loader.minecraft_version
+        || legacyLoader.minecraft_version
+        || targetVersion
+        || this.resolveMinecraftVersion(instance);
+      const loaderFolder = storageName ? path.join("loader", storageName) : path.join("loader", instance?.id || type);
+      const loaderPath = loaderFolder.replace(/\\/g, "/");
       const options = {
         enable: true,
         type,
         build,
+        version: minecraftVersion.toString(),
         path: loaderPath
       };
-      const installer = loader.installer || instance.installer || instance.installerUrl;
+      const installer = loader.installer
+        || legacyLoader.installer
+        || instance.installer
+        || instance.installerUrl;
       if (installer) {
         options.installer = installer;
       }
@@ -322,11 +372,12 @@ module.exports = (win) => {
       const profile = arg?.profile || {};
       const instanceName = profile?.appearance?.name || instance?.name || instance?.id || "Minecraft";
       const authenticator = this.resolveAuthenticator(arg?.account);
+      const instancePaths = this.resolveInstancePaths(instance, profile, instanceName);
 
       try {
         berry.log(`Preparing to launch ${instanceName}`, "gameManager");
         this.sendProgress("Synchronising files with remote server");
-        await this.syncRemoteResources(instance, profile);
+        await this.syncRemoteResources(instance, profile, instancePaths.absolute);
       } catch (err) {
         berry.error(`Failed to synchronise resources: ${err?.message || err}`, "gameManager");
         throw { code: 779, error: err?.message || err };
@@ -334,15 +385,25 @@ module.exports = (win) => {
 
       const memory = this.buildMemoryOptions(profile, instance);
       const javaVersion = this.extractJavaVersion(instance?.javaComponent || instance?.java);
-      const loader = this.buildLoaderOptions(instance);
+      const targetVersion = this.resolveMinecraftVersion(instance);
+      const loader = this.buildLoaderOptions(instance, instancePaths.storage, targetVersion);
 
       const launcherOptions = {
         path: this.minecraftDir.replace(/\\/g, "/"),
         authenticator,
-        version: instance.minecraftVersion || instance.id || "latest_release",
-        instance: instanceName,
-        verify: instance.verify ?? false,
-        ignored: Array.isArray(instance.ignored) ? instance.ignored : [],
+        version: targetVersion,
+        instance: instancePaths.storage,
+        verify: Boolean(instance.verify ?? instance?.verification?.files ?? instance?.verification?.mods ?? false),
+        ignored: Array.isArray(instance.ignored)
+          ? instance.ignored.map((entry) => {
+            try {
+              return this.sanitizeRelativePath(entry).replace(/\\/g, "/");
+            } catch (error) {
+              berry.error(`Ignoring invalid ignored entry '${entry}': ${error.message}`, "gameManager");
+              return null;
+            }
+          }).filter(Boolean)
+          : [],
         JVM_ARGS: Array.isArray(instance.jvmArgs) ? instance.jvmArgs : [],
         GAME_ARGS: Array.isArray(instance.gameArgs) ? instance.gameArgs : [],
         memory,
@@ -373,7 +434,7 @@ module.exports = (win) => {
         berry.log(`Starting Minecraft launch for ${instanceName}`, "gameManager");
         await launcher.Launch(launcherOptions);
         this.alreadyLaunched = true;
-        berry.log(`Launch command issued for ${instanceName}`, "gameManager");
+        berry.log(`Commande de lancement envoyée pour ${instanceName}`, "gameManager");
         this.sendProgress("Launching");
         this.sendProgress({ type: "update", message: "Lancement du jeu..." });
       } catch (err) {
