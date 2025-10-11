@@ -373,7 +373,7 @@ module.exports = (win) => {
         berry.log(`Starting Minecraft launch for ${instanceName}`, "gameManager");
         await launcher.Launch(launcherOptions);
         this.alreadyLaunched = true;
-        berry.log(`Launch command issued for ${instanceName}`, "gameManager");
+        berry.log(`Commande de lancement envoyée pour ${instanceName}`, "gameManager");
         this.sendProgress("Launching");
         this.sendProgress({ type: "update", message: "Lancement du jeu..." });
       } catch (err) {
